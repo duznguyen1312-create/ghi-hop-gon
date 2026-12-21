@@ -273,7 +273,7 @@ function worker() {
         else if (loadWait) { loadWait.rej(new Error(m.message)); loadWait = null; }
       }
     };
-    W.onerror = e => { const err = new Error('Không chạy được phần chép lời: ' + (e.message || 'lỗi trình duyệt')); if (loadWait) { loadWait.rej(err); loadWait = null; } for (const w of runWait.values()) w.rej(err); runWait.clear(); W = null; loadedKey = ''; };
+    W.onerror = e => { const err = new Error('Không chạy được phần chép lời: ' + (e.message || 'lỗi trình duyệt') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); if (loadWait) { loadWait.rej(err); loadWait = null; } for (const w of runWait.values()) w.rej(err); runWait.clear(); W = null; loadedKey = ''; };
   }
   return W;
 }
