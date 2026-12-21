@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e8251a">
+<!-- Chặn mọi kết nối ra ngoài, trừ chỗ tải mô hình nhận giọng (Hugging Face) và thư viện (jsDelivr). Không có địa chỉ nào để gửi dữ liệu họp lên. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob:; form-action 'none'; base-uri 'none'">
+<title>Ghi họp gọn</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>Ghi họp gọn</h1>
+    <button id="openSet" class="ghost" type="button">Cài đặt</button>
+  </header>
+
+  <div id="recover" class="panel warn" hidden></div>
+
+  <section id="vStart" class="panel">
+    <p class="lead">Ghi âm cuộc họp, tự chụp hình khi màn hình hay tay người chỉ thay đổi. Họp xong, app bỏ khoảng lặng, chép lời ngay trên điện thoại và xuất 1 file PDF cho Claude.</p>
+    <div class="row">
+      <button id="btnRec" class="main big-btn" type="button">Bắt đầu ghi</button>
+      <label class="btn">Chọn video có sẵn<input id="fileIn" type="file" accept="video/*,audio/*"></label>
+    </div>
+    <p class="note" id="keyNote"></p>
+    <p class="note">Quyền riêng tư: bản ghi, hình và lời chép chỉ lưu trên điện thoại này, trong bộ nhớ của trình duyệt. App không gửi chúng đi đâu; mạng chỉ dùng để tải mô hình nhận giọng lần đầu. Bấm Xoá ở danh sách buổi đã ghi để xoá hẳn khỏi máy.</p>
+  </section>
+
+  <section id="vRec" class="panel" hidden>
+    <div class="cam"><video id="preview" muted playsinline autoplay></video><div id="flash"></div></div>
+    <div class="readout">
+      <div><div class="note">Đang ghi</div><div class="big" id="recTime">0:00</div></div>
+      <div class="row">
+        <div class="stat"><b id="recFrames">0</b><span>hình</span></div>
+        <div class="stat"><div class="meter"><i id="level"></i></div><span>mức tiếng</span></div>
+      </div>
+    </div>
+    <div class="row">
+      <button id="btnSnap" type="button">Chụp ngay</button>
+      <button id="btnStop" class="main" type="button">Kết thúc họp</button>
+    </div>
+    <p class="note">Giữ app mở và màn hình sáng trong lúc họp. Đặt máy cố định, camera hướng về màn hình.</p>
+  </section>
+
+  <section id="vWork" class="panel" hidden>
+    <h2 id="workTitle">Đang xử lý</h2>
+    <div class="prog"><i id="prog"></i></div>
+    <p id="status"></p>
+    <div class="row" id="workBtns" hidden>
+      <button id="btnRetry" class="main" type="button">Chép lời tiếp</button>
+    </div>
+  </section>
+
+  <section id="vDone" hidden>
+    <div class="panel">
+      <div class="readout">
+        <div><div class="note">Phần có tiếng nói</div><div class="big" id="roMain"></div></div>
+        <div class="row">
+          <div class="stat"><b id="roCut"></b><span>khoảng lặng đã bỏ</span></div>
+          <div class="stat"><b id="roFrames"></b><span>hình</span></div>
+        </div>
+      </div>
+      <div class="bar" id="bar"></div>
+      <div class="row gap">
+        <button id="btnShare" class="main" type="button">Gửi sang Claude</button>
+        <button id="btnPdf" type="button">Tải PDF</button>
+        <button id="btnCopy" type="button">Sao chép lời</button>
+      </div>
+      <p class="note" id="doneNote">PDF gồm hướng dẫn cho Claude, lời nói dạng chữ và hình xếp theo giờ. Gửi file này cho Claude hoặc chép vào thư mục dự án cho Claude Code.</p>
+      <div class="row"><button id="btnNew" class="ghost" type="button">Cuộc họp mới</button></div>
+    </div>
+    <div class="panel"><h2>Transcript</h2><div id="tx" class="tx"></div></div>
+  </section>
+
+  <dialog id="dlgSet">
+    <form method="dialog" id="setForm">
+      <h2>Cài đặt</h2>
+      <label>Mô hình chép lời (chạy trên điện thoại)
+        <select id="model">
+          <option value="pho-small">PhoWhisper small: tiếng Việt, khoảng 510 MB</option>
+          <option value="pho-base">PhoWhisper base: nhẹ và nhanh hơn, kém chính xác hơn, khoảng 200 MB</option>
+          <option value="turbo">Whisper large v3 turbo: đa ngôn ngữ, khoảng 570 MB</option>
+        </select>
+      </label>
+      <p class="note">Mô hình chỉ tải một lần rồi lưu trên điện thoại. Âm thanh và hình không gửi đi đâu.</p>
+      <label>Thuật ngữ hay dùng (in vào PDF để Claude sửa lời chép sai)
+        <textarea id="gloss" rows="4"></textarea>
+      </label>
+      <label>Người tham gia (không bắt buộc)
+        <input id="people" type="text" autocomplete="off" placeholder="VD: chị Hy (agency), anh Minh (đạo diễn)">
+      </label>
+      <label>Chỉ cắt khoảng lặng dài hơn
+        <select id="gap"><option value="1">1 giây</option><option value="2">2 giây</option><option value="3">3 giây</option><option value="5">5 giây</option></select>
+      </label>
+      <label>Độ nhạy với tiếng nói (cao hơn thì giữ cả tiếng nhỏ)
+        <input type="range" id="sens" min="4" max="20" step="1">
+      </label>
+      <label>Độ nhạy chụp hình
+        <select id="fsens"><option value="0.08">Thấp (ít hình)</option><option value="0.04">Vừa</option><option value="0.02">Cao (nhiều hình)</option></select>
+      </label>
+      <div class="row"><button class="main" value="ok">Lưu</button></div>
+    </form>
+  </dialog>
+</main>
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/fontkit.umd.min.js"></script>
+<script src="core.js"></script>
+<script src="pdf.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
