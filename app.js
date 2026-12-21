@@ -258,32 +258,46 @@ function fail(e) {
 }
 
 // ---------- Chép lời trên máy (Web Worker) ----------
-let W = null, loadedKey = '', loadWait = null, runWait = new Map(), runId = 0, files = {};
+let W = null, loadedKey = '', loadWait = null, runWait = new Map(), runId = 0, files = {}, curDevice = '';
+const noGpu = () => { try { return localStorage.getItem('ghihop.nogpu') === '1'; } catch (e) { return false; } };
+const setNoGpu = () => { try { localStorage.setItem('ghihop.nogpu', '1'); } catch (e) {} };
+function resetWorker() { try { W && W.terminate(); } catch (e) {} W = null; loadedKey = ''; curDevice = ''; }
 function worker() {
   if (!W) {
-    W = new Worker('asr-worker.js', { type: 'module' });
+    W = new Worker('asr-worker.js?v=3', { type: 'module' });
     W.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { files[m.file] = m; if (loadWait && loadWait.onProg) { let l = 0, t = 0; for (const f of Object.values(files)) { l += f.loaded || 0; t += f.total || 0; } loadWait.onProg(l, t); } }
       else if (m.type === 'note') status(m.message);
-      else if (m.type === 'ready') { loadedKey = loadWait ? loadWait.key : loadedKey; if (loadWait) { loadWait.res(m.device); loadWait = null; } }
+      else if (m.type === 'ready') { loadedKey = loadWait ? loadWait.key : loadedKey; curDevice = m.device; if (m.device !== 'webgpu') setNoGpu(); if (loadWait) { loadWait.res(m.device); loadWait = null; } }
       else if (m.type === 'result') { const w = runWait.get(m.id); if (w) { runWait.delete(m.id); w.res(m.text); } }
       else if (m.type === 'error') {
         if (m.id != null && runWait.has(m.id)) { runWait.get(m.id).rej(new Error(m.message)); runWait.delete(m.id); }
         else if (loadWait) { loadWait.rej(new Error(m.message)); loadWait = null; }
       }
     };
-    W.onerror = e => { const err = new Error('Không chạy được phần chép lời: ' + (e.message || 'lỗi trình duyệt') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); if (loadWait) { loadWait.rej(err); loadWait = null; } for (const w of runWait.values()) w.rej(err); runWait.clear(); W = null; loadedKey = ''; };
+    W.onerror = e => {
+      const err = new Error('Không chạy được phần chép lời: ' + (e.message || 'lỗi trình duyệt') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+      const lw = loadWait, wasGpu = (lw && lw.gpu) || curDevice === 'webgpu';
+      loadWait = null; resetWorker();
+      for (const w of runWait.values()) w.rej(Object.assign(err, { gpu: wasGpu })); runWait.clear();
+      if (lw) {
+        if (lw.gpu) { setNoGpu(); status('GPU của trình duyệt không chạy được mô hình, chuyển sang CPU (chậm hơn)…'); sendLoad(lw); }
+        else lw.rej(err);
+      }
+    };
   }
   return W;
 }
+function sendLoad(lw) {
+  const c = MODELS[lw.key]; files = {};
+  lw.gpu = !!navigator.gpu && !noGpu();
+  loadWait = lw;
+  worker().postMessage({ type: 'load', key: lw.key, model: c.model, gpu: lw.gpu, gpuDevice: c.gpuDevice, gpuDtype: c.gpuDtype, cpuDtype: c.cpuDtype });
+}
 function loadModel(onProg) {
-  if (loadedKey === SET.model) return Promise.resolve();
-  const c = MODELS[SET.model]; files = {};
-  return new Promise((res, rej) => {
-    loadWait = { res, rej, onProg, key: SET.model };
-    worker().postMessage({ type: 'load', key: SET.model, model: c.model, gpu: !!navigator.gpu, gpuDevice: c.gpuDevice, gpuDtype: c.gpuDtype, cpuDtype: c.cpuDtype });
-  });
+  if (loadedKey === SET.model && W) return Promise.resolve(curDevice);
+  return new Promise((res, rej) => sendLoad({ res, rej, onProg, key: SET.model }));
 }
 function runAsr(f32) {
   const id = ++runId;
@@ -311,7 +325,13 @@ async function transcribe() {
       status(`Đang chép lời ${i + 1}/${chunks.length}` + (left ? ` · còn khoảng ${left} phút` : '') + '. Giữ app mở và màn hình sáng.');
       const pcm = C.chunkPcm(CUR.pcm, RATE, chunks[i]), f32 = new Float32Array(pcm.length);
       for (let k = 0; k < pcm.length; k++) f32[k] = pcm[k] / 32768;
-      const text = clean(await runAsr(f32));
+      let raw;
+      try { raw = await runAsr(f32.slice()); }
+      catch (err) {
+        if (curDevice === 'webgpu' || err.gpu) { setNoGpu(); resetWorker(); status('Chuyển sang chép lời bằng CPU (chậm hơn)…'); await loadModel(); raw = await runAsr(f32); }
+        else throw err;
+      }
+      const text = clean(raw);
       if (text) s.lines.push({ t: chunks[i].segs[0][0], text });
       s.next = i + 1; if (i % 4 === 3 || i === chunks.length - 1) await put('sess', s);
     }
