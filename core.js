@@ -313,9 +313,78 @@
     }
     return out;
   }
+
+  // ---- Silero VAD: xác suất có tiếng nói cho mỗi khung 32 ms -> các đoạn nói ----
+  const VF = 512 / 16000;
+  function speechFromProbs(probs, opts) {
+    const { on = 0.5, off = 0.35, minSpeech = 0.25, minSilence = 0.3, pad = 0.1 } = opts || {};
+    const segs = []; let s = -1, lastOn = -1;
+    for (let i = 0; i < probs.length; i++) {
+      const p = probs[i];
+      if (s < 0) { if (p >= on) { s = i; lastOn = i; } }
+      else if (p >= off) lastOn = i;
+      else if ((i - lastOn) * VF >= minSilence) { segs.push([s, lastOn + 1]); s = -1; }
+    }
+    if (s >= 0) segs.push([s, lastOn + 1]);
+    const dur = probs.length * VF, out = [];
+    for (const [a, b] of segs) {
+      if ((b - a) * VF < minSpeech) continue;
+      let sum = 0; for (let i = a; i < b; i++) sum += probs[i];
+      out.push({ a: Math.max(0, a * VF - pad), b: Math.min(dur, b * VF + pad), p: sum / (b - a) });
+    }
+    return out;
+  }
+  // Gộp các đoạn nói cách nhau ít hơn minGap giây (để cắt khoảng lặng và lấy hình)
+  function mergeSegs(fine, minGap, pad = 0.25, dur = Infinity) {
+    const out = [];
+    for (const f of fine) {
+      const a = Math.max(0, f.a - pad), b = Math.min(dur, f.b + pad), l = out[out.length - 1];
+      if (l && a - l[1] < minGap) l[1] = Math.max(l[1], b); else out.push([a, b]);
+    }
+    return out;
+  }
+  // Chia lời thành từng đoạn ngắn để chép: tối đa maxLen giây, chỉ nối hai đoạn khi cách nhau dưới maxGap giây
+  function planPieces(fine, db, maxLen = 10, maxGap = 0.6) {
+    const parts = [];
+    for (const f of fine) {
+      let a = f.a; const b = f.b;
+      while (b - a > maxLen) {
+        const lo = Math.floor((a + maxLen * 0.5) / FR), hi = Math.floor((a + maxLen) / FR);
+        let best = hi, bv = Infinity;
+        for (let k = lo; k < hi && k < db.length; k++) if (db[k] < bv) { bv = db[k]; best = k; }
+        const cut = best * FR; parts.push({ a, b: cut, p: f.p }); a = cut;
+      }
+      parts.push({ a, b, p: f.p });
+    }
+    const chunks = []; let cur = null;
+    for (const q of parts) {
+      const last = cur && cur.segs[cur.segs.length - 1];
+      if (!cur || q.a - last[1] > maxGap || (q.b - cur.segs[0][0]) > maxLen) { cur = { segs: [], len: 0, pw: 0 }; chunks.push(cur); }
+      cur.segs.push([q.a, q.b]); cur.len += q.b - q.a; cur.pw += q.p * (q.b - q.a);
+    }
+    for (const c of chunks) c.p = c.len ? c.pw / c.len : 0;
+    return chunks;
+  }
+  // Câu hay bị Whisper bịa ra ở chỗ im lặng hoặc ồn
+  const HALLU = [/subscribe/i, /đăng ký kênh/i, /ghiền mì gõ/i, /cảm ơn (các bạn )?đã (theo dõi|xem)/i, /hẹn gặp lại (các bạn )?(trong|ở)/i, /like và share/i, /nhấn chuông/i, /vtv|thời sự|bản tin/i];
+  // Trả về { text, flag } ; text rỗng nghĩa là bỏ đoạn
+  function judge(text, len, p) {
+    let t = String(text || '').trim();
+    if (!t) return { text: '' };
+    if (HALLU.some(r => r.test(t))) return { text: '' };
+    const words = t.split(/\s+/), uniq = new Set(words.map(w => w.toLowerCase())).size;
+    const rate = t.length / Math.max(0.5, len);
+    if (rate > 30 && t.length > 40) return { text: '' };
+    let flag = false;
+    if (p != null && p < 0.6) flag = true;
+    if (words.length > 8 && uniq / words.length < 0.4) flag = true;
+    if (rate > 22) flag = true;
+    return { text: t, flag };
+  }
+
   const fmtH = s => { s = Math.max(0, Math.round(s)); return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map(x => String(x).padStart(2, '0')).join(':'); };
 
   const fmt = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 
-  G.MTCore = { parseMp4, readSamples, toAdts, adtsHeader, ascInfo, frameDb, findSpeech, trimMap, toTrim, pickSamples, buildM4a, buildPdf, fmt, FR, wavBytes, planChunks, chunkPcm, chunkToOrig, parseLines, fmtH };
+  G.MTCore = { parseMp4, readSamples, toAdts, adtsHeader, ascInfo, frameDb, findSpeech, trimMap, toTrim, pickSamples, buildM4a, buildPdf, fmt, FR, wavBytes, planChunks, chunkPcm, chunkToOrig, parseLines, fmtH, speechFromProbs, mergeSegs, planPieces, judge, VF };
 })(typeof window !== 'undefined' ? window : globalThis);

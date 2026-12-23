@@ -52,3 +52,5 @@ input[type=range]{accent-color:var(--red);padding:0}
 @media(max-width:560px){.readout{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){#flash{transition:none}}
 .row.gap{margin-top:14px}
+.tx p.unsure{color:var(--mute)}
+.row input{flex:1 1 180px}

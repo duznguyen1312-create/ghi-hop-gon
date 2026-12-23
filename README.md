@@ -7,4 +7,4 @@ Web app chạy trên điện thoại: ghi âm cuộc họp (hoặc chọn video 
 - Bản ghi, hình và lời chép chỉ nằm trong bộ nhớ trình duyệt (IndexedDB) trên điện thoại.
 - Trang có Content-Security-Policy chỉ cho kết nối tới Hugging Face và jsDelivr để tải mô hình và thư viện; không có máy chủ nào nhận dữ liệu họp.
 
-Phông chữ Be Vietnam Pro (SIL Open Font License 1.1). pdf-lib và fontkit (MIT).
+Phông chữ Be Vietnam Pro (SIL Open Font License 1.1). pdf-lib và fontkit (MIT). Silero VAD v5 (MIT), tệp mô hình lấy từ gói @ricky0123/vad-web.

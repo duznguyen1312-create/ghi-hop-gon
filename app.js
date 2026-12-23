@@ -4,7 +4,7 @@
 const C = window.MTCore, $ = id => document.getElementById(id), RATE = 16000;
 const DEF = {
   model: 'pho-small', gap: '2', sens: '14', fsens: '0.04', people: '',
-  gloss: 'color, grade, color grading, retouch, cleanup, beauty, comp, compositing, roto, track, key, keying, matte, mask, render, frame, shot, cut, edit, offline, online, transition, motion, motion graphic, CG, 3D, VFX, packshot, super, logo, font, typo, layout, timeline, version, feedback, sound, mix, SFX, voice over, VO, music, export, master, deliverable, aspect ratio, safe area, skin tone, contrast, saturation, highlight, shadow, blur, sharpen, speed ramp, slow motion, freeze frame, fade, dissolve, reference, mood, look'
+  glossName: 'Phim VFX', glossSets: { 'Phim VFX': 'shot, frame, cut, plate, roto, comp, compositing, cleanup, paint out, wire removal, key, keying, green screen, matte, track, tracking, matchmove, relight, halo, edge, grain, noise, blur, defocus, motion blur, muzzle flash, spark, smoke, fire, explosion, blood, debris, CG, 3D, VFX, FX, sim, render, BG, background, FG, foreground, sky replacement, set extension, retime, slow-mo, speed ramp, freeze frame, color, grade, LUT, contrast, saturation, highlight, shadow, skin tone, look, reference, version, feedback, timeline, export, master, M16, AK', 'Quảng cáo': 'color, grade, color grading, retouch, cleanup, beauty, comp, compositing, roto, track, key, keying, matte, mask, render, frame, shot, cut, edit, offline, online, transition, motion, motion graphic, CG, 3D, VFX, packshot, super, logo, font, typo, layout, timeline, version, feedback, sound, mix, SFX, voice over, VO, music, export, master, deliverable, aspect ratio, safe area, skin tone, contrast, saturation, highlight, shadow, blur, sharpen, speed ramp, slow motion, freeze frame, fade, dissolve, reference, mood, look' }
 };
 const MODELS = {
   'pho-small': { name: 'PhoWhisper small', size: 'khoảng 510 MB', model: 'huuquyet/PhoWhisper-small',
@@ -17,6 +17,11 @@ const MODELS = {
 let SET = Object.assign({}, DEF);
 try { Object.assign(SET, JSON.parse(localStorage.getItem('ghihop.settings') || '{}')); } catch (e) {}
 if (!MODELS[SET.model]) SET.model = DEF.model;
+SET.glossSets = Object.assign({}, DEF.glossSets, SET.glossSets || {});
+if (SET.gloss && SET.gloss !== DEF.glossSets['Quảng cáo'] && !SET.glossSets['Của tôi']) SET.glossSets['Của tôi'] = SET.gloss;
+delete SET.gloss;
+if (!SET.glossSets[SET.glossName]) SET.glossName = 'Phim VFX';
+const glossText = () => SET.glossSets[SET.glossName] || '';
 const saveSet = () => { try { localStorage.setItem('ghihop.settings', JSON.stringify(SET)); } catch (e) {} };
 
 // ---------- IndexedDB ----------
@@ -62,35 +67,49 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const dateStr = ms => new Date(ms).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 // Cài đặt
-function fillSet() { for (const k of ['model', 'gloss', 'people', 'gap', 'sens', 'fsens']) $(k).value = SET[k]; }
+function fillGlossSel() { const sel = $('glossSet'); sel.innerHTML = ''; for (const n of Object.keys(SET.glossSets)) { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.append(o); } sel.value = SET.glossName; $('gloss').value = glossText(); }
+function fillSet() { for (const k of ['model', 'people', 'gap', 'sens', 'fsens']) $(k).value = SET[k]; fillGlossSel(); }
+$('glossSet').onchange = () => { SET.glossSets[SET.glossName] = $('gloss').value; SET.glossName = $('glossSet').value; $('gloss').value = glossText(); };
+$('glossSave').onclick = () => { const n = $('glossNew').value.trim(); if (!n) { $('glossNew').focus(); return; } SET.glossSets[n] = $('gloss').value; SET.glossName = n; $('glossNew').value = ''; fillGlossSel(); };
 $('openSet').onclick = () => { fillSet(); $('dlgSet').showModal(); };
 $('dlgSet').addEventListener('close', () => {
-  SET.model = MODELS[$('model').value] ? $('model').value : DEF.model; SET.gloss = $('gloss').value;
+  SET.model = MODELS[$('model').value] ? $('model').value : DEF.model; SET.glossSets[SET.glossName] = $('gloss').value;
   SET.people = $('people').value; SET.gap = $('gap').value; SET.sens = $('sens').value; SET.fsens = $('fsens').value;
   saveSet(); keyNote();
 });
-const vadOpts = () => ({ margin: 24 - +SET.sens, minGap: +SET.gap });
 
 // ---------- So sánh khung hình ----------
 function makeCmp(srcW, srcH) {
-  const sw = 64, sh = Math.max(16, Math.round(64 * srcH / srcW));
+  const sw = 64, sh = Math.max(16, Math.round(64 * srcH / srcW)), top = Math.max(2, Math.round(sh * 0.15));
   const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
   const sx = sc.getContext('2d', { willReadFrequently: true });
   const scale = Math.min(1, 1280 / Math.max(srcW, srcH));
   const fc = document.createElement('canvas'); fc.width = Math.round(srcW * scale); fc.height = Math.round(srcH * scale);
   const fx = fc.getContext('2d');
-  let last = null, lastT = -1e9;
+  let last = null, lastT = -1e9, prev = null, pendT = -1, pendScore = 0;
+  const diff = (a, b, from, to) => { let c = 0; for (let i = from; i < to; i++) if (Math.abs(a[i] - b[i]) > 28) c++; return c / (to - from); };
   return {
+    // Trả về điểm thay đổi (>0) nếu nên giữ hình này, 0 nếu không
     changed(src, t, force) {
       sx.drawImage(src, 0, 0, sw, sh);
       const px = sx.getImageData(0, 0, sw, sh).data, g = new Uint8Array(sw * sh);
       for (let i = 0; i < g.length; i++) g[i] = (px[4 * i] * 3 + px[4 * i + 1] * 6 + px[4 * i + 2]) / 10;
-      let keep = force || !last || t - lastT > 60;
-      if (!keep) { let c = 0; for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - last[i]) > 28) c++; keep = c / g.length > +SET.fsens; }
-      if (keep) { last = g; lastT = t; }
-      return keep;
+      const thr = +SET.fsens;
+      let score = 0;
+      if (force || !last) score = 1;
+      else {
+        const dAll = diff(g, last, 0, g.length), dTop = diff(g, last, 0, top * sw);
+        const dPrev = prev ? diff(g, prev, 0, g.length) : 1;
+        if (dAll > thr || dTop > 0.08) { if (pendT < 0) pendT = t; pendScore = Math.max(pendScore, dAll + (dTop > 0.08 ? 1 : 0)); }
+        // Giữ hình khi khung hình đã đứng yên sau thay đổi, hoặc khi thay đổi liên tục quá 15 giây
+        if (pendT >= 0 && (dPrev < thr / 2 || t - pendT > 15)) score = pendScore;
+        else if (pendT < 0 && t - lastT > 60) score = 0.01;
+      }
+      prev = g;
+      if (score) { last = g; lastT = t; pendT = -1; pendScore = 0; }
+      return score;
     },
-    async grab(src) { fx.drawImage(src, 0, 0, fc.width, fc.height); return await new Promise(r => fc.toBlob(r, 'image/jpeg', 0.82)); }
+    async grab(src) { fx.drawImage(src, 0, 0, fc.width, fc.height); return await new Promise(r => fc.toBlob(r, 'image/jpeg', 0.8)); }
   };
 }
 
@@ -133,9 +152,10 @@ $('btnRec').onclick = async () => {
     try {
       if (!R.cmp) R.cmp = makeCmp(pv.videoWidth, pv.videoHeight);
       const force = R.snapReq; R.snapReq = false;
-      if (R.cmp.changed(pv, t, force)) {
+      const score = R.cmp.changed(pv, t, force);
+      if (score) {
         const blob = await R.cmp.grab(pv);
-        await put('frames', { sid, t, blob });
+        await put('frames', { sid, t, blob, score: force ? 9 : score });
         $('recFrames').textContent = String(++R.frames);
         $('flash').classList.add('on'); setTimeout(() => $('flash').classList.remove('on'), 60);
       }
@@ -239,7 +259,8 @@ async function framesFromVideo(file, sid, segs, dur) {
       bg('Mở lại app để lấy hình'); await waitVisible(); bg('Đang lấy hình');
     }
     await seek(v, c[k]);
-    if (cmp.changed(v, c[k], false)) { await put('frames', { sid, t: c[k], blob: await cmp.grab(v) }); n++; }
+    const score = cmp.changed(v, c[k], false);
+    if (score) { await put('frames', { sid, t: c[k], blob: await cmp.grab(v), score }); n++; }
     prog(0.3 + 0.2 * (k + 1) / c.length); status('Đang chụp hình… ' + C.fmt(c[k]) + ' / ' + C.fmt(dur) + ' · ' + n + ' hình');
   }
   URL.revokeObjectURL(v.src);
@@ -271,10 +292,37 @@ $('fileIn').onchange = async e => {
     await analyze(s, pcm, meta && meta.video ? file : null);
   } catch (e) { fail(e); }
 };
+function sileroVad(pcm) {
+  return new Promise((res, rej) => {
+    const w = new Worker('vad-worker.js?v=6', { type: 'module' });
+    w.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'progress') { status(`Đang tìm chỗ có người nói… ${Math.round(100 * m.done / m.total)}%`); prog(0.05 + 0.2 * m.done / m.total); }
+      else if (m.type === 'done') { w.terminate(); res(m.probs); }
+      else { w.terminate(); rej(new Error(m.message)); }
+    };
+    w.onerror = e => { w.terminate(); rej(new Error(e.message || 'lỗi VAD')); };
+    const copy = pcm.slice(); w.postMessage({ pcm: copy }, [copy.buffer]);
+  });
+}
 async function analyze(s, pcm, videoFile) {
   const db = C.frameDb(pcm, RATE);
   s.dur = pcm.length / RATE;
-  if (!(s.next && s.segs)) s.segs = C.findSpeech(db, vadOpts()).segs;
+  if (!(s.next && s.segs && s.fine)) {
+    let fine = null;
+    try {
+      const probs = await sileroVad(pcm);
+      const on = Math.max(0.3, Math.min(0.8, 0.75 - (+SET.sens - 4) * 0.025));
+      fine = C.speechFromProbs(probs, { on, off: on - 0.15 });
+      s.vad = 'silero';
+    } catch (e) {
+      // Không chạy được Silero VAD thì dùng cách cũ theo độ to
+      fine = C.findSpeech(db, { margin: 24 - +SET.sens, minGap: 0.4, pad: 0.1 }).segs.map(([a, b]) => ({ a, b, p: null }));
+      s.vad = 'energy';
+    }
+    s.fine = fine; s.next = 0; s.lines = [];
+    s.segs = C.mergeSegs(fine, +SET.gap, 0.25, s.dur);
+  }
   await put('sess', s);
   const r = { segs: s.segs };
   if (s.src === 'file' && !s.pcmSaved) {
@@ -301,7 +349,7 @@ const setNoGpu = () => { try { localStorage.setItem('ghihop.nogpu', '1'); } catc
 function resetWorker() { try { W && W.terminate(); } catch (e) {} W = null; loadedKey = ''; curDevice = ''; }
 function worker() {
   if (!W) {
-    W = new Worker('asr-worker.js?v=5', { type: 'module' });
+    W = new Worker('asr-worker.js?v=6', { type: 'module' });
     W.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { files[m.file] = m; if (loadWait && loadWait.onProg) { let l = 0, t = 0; for (const f of Object.values(files)) { l += f.loaded || 0; t += f.total || 0; } loadWait.onProg(l, t); } }
@@ -355,7 +403,7 @@ async function transcribe() {
   try { wakeT = await navigator.wakeLock.request('screen'); } catch (e) {}
   keepAlive(true, 'Đang chép lời');
   try {
-    const chunks = C.planChunks(s.segs, CUR.db, 25);
+    const chunks = C.planPieces(s.fine, CUR.db, 10, 0.6);
     if (!chunks.length) throw new Error('Không nghe thấy tiếng nói nào. Thử tăng độ nhạy trong Cài đặt.');
     status('Đang chuẩn bị mô hình chép lời…');
     await loadModel((l, t) => { status(`Đang tải mô hình… ${mb(l)} / ${mb(t)} MB (chỉ tải lần đầu)`); prog(0.5 * l / (t || 1)); });
@@ -378,8 +426,8 @@ async function transcribe() {
         if (curDevice === 'webgpu' || err.gpu) { setNoGpu(); resetWorker(); status('Chuyển sang chép lời bằng CPU (chậm hơn)…'); await loadModel(); raw = await runAsr(f32); }
         else throw err;
       }
-      const text = clean(raw);
-      if (text) s.lines.push({ t: chunks[i].segs[0][0], text });
+      const j = C.judge(clean(raw), chunks[i].len, chunks[i].p);
+      if (j.text) s.lines.push({ t: chunks[i].segs[0][0], text: j.text, flag: j.flag });
       s.next = i + 1; if (i % 4 === 3 || i === chunks.length - 1) await put('sess', s);
     }
     s.status = 'done'; s.next = 0; s.model = MODELS[SET.model].name; await put('sess', s);
@@ -398,7 +446,11 @@ let OUT = null;
 async function openDone(s) {
   const all = (await bySid('frames', s.id)).sort((a, b) => a.t - b.t);
   const near = t => s.segs.some(([a, b]) => t >= a - 10 && t <= b + 10);
-  const frames = all.filter(f => near(f.t)).map((f, i) => ({ t: f.t, blob: f.blob, n: i + 1, url: URL.createObjectURL(f.blob) }));
+  let pick = all.filter(f => near(f.t));
+  // Giữ tối đa 150 hình có thay đổi rõ nhất để PDF dưới 100 trang
+  const MAXF = 150;
+  if (pick.length > MAXF) { const keep = new Set(pick.slice().sort((x, y) => (y.score || 0) - (x.score || 0)).slice(0, MAXF)); pick = pick.filter(f => keep.has(f)); }
+  const frames = pick.map((f, i) => ({ t: f.t, blob: f.blob, n: i + 1, url: URL.createObjectURL(f.blob) }));
   if (OUT) for (const f of OUT.frames) URL.revokeObjectURL(f.url);
   OUT = { s, frames };
   const speech = s.segs.reduce((t, [a, b]) => t + b - a, 0);
@@ -410,7 +462,7 @@ async function openDone(s) {
   const box = $('tx'); box.innerHTML = '';
   for (const it of items()) {
     if (it.f) { const fg = document.createElement('figure'), im = document.createElement('img'), cap = document.createElement('figcaption'); im.src = it.f.url; im.alt = 'Hình ' + it.f.n; im.loading = 'lazy'; cap.textContent = `Hình ${it.f.n} · ${C.fmtH(it.f.t)}`; fg.append(im, cap); box.append(fg); }
-    else { const p = document.createElement('p'), tm = document.createElement('time'); tm.textContent = C.fmtH(it.l.t); p.append(tm, it.l.text); box.append(p); }
+    else { const p = document.createElement('p'), tm = document.createElement('time'); tm.textContent = C.fmtH(it.l.t); p.append(tm, (it.l.flag ? '(?) ' : '') + it.l.text); if (it.l.flag) p.className = 'unsure'; box.append(p); }
   }
   show('vDone');
 }
@@ -420,7 +472,7 @@ function items() {
 }
 const baseName = () => (OUT.s.name || 'hop').replace(/[\\/:*?"<>|]+/g, '-');
 function txtOut() {
-  return items().map(it => it.f ? `[Hình ${it.f.n} · ${C.fmtH(it.f.t)}]` : `[${C.fmtH(it.l.t)}] ${it.l.text}`).join('\n') + '\n';
+  return items().map(it => it.f ? `[Hình ${it.f.n} · ${C.fmtH(it.f.t)}]` : `[${C.fmtH(it.l.t)}] ${it.l.flag ? '(?) ' : ''}${it.l.text}`).join('\n') + '\n';
 }
 let fontsP = null;
 const fonts = () => fontsP || (fontsP = Promise.all(['vendor/BeVietnamPro_400Regular.ttf', 'vendor/BeVietnamPro_700Bold.ttf'].map(u => fetch(u).then(r => { if (!r.ok) throw new Error('Không tải được phông chữ.'); return r.arrayBuffer(); }))).then(([regular, bold]) => ({ regular, bold })).catch(e => { fontsP = null; throw e; }));
@@ -429,15 +481,16 @@ async function pdfFile() {
   const its = [];
   for (const it of items()) {
     if (it.f) { const bmp = await createImageBitmap(it.f.blob); its.push({ t: it.f.t, n: it.f.n, jpeg: new Uint8Array(await it.f.blob.arrayBuffer()), w: bmp.width, h: bmp.height }); bmp.close && bmp.close(); }
-    else its.push({ t: it.l.t, text: it.l.text });
+    else its.push({ t: it.l.t, text: (it.l.flag ? '(?) ' : '') + it.l.text });
   }
   const info = [`Thời lượng họp ${C.fmtH(s.dur)} · có tiếng nói ${C.fmtH(speech)} · ${OUT.frames.length} hình · ${s.lines.length} đoạn lời`,
     `Chép lời trên điện thoại bằng ${s.model || MODELS[SET.model].name}`];
   if (SET.people) info.push('Người tham gia: ' + SET.people);
+  const unsure = s.lines.filter(l => l.flag).length;
   const sections = [
-    { h: 'Cách đọc', p: 'Lời nói và hình xếp theo giờ của buổi họp gốc. Mỗi đoạn lời dài tối đa khoảng 25 giây, mốc giờ là lúc đoạn đó bắt đầu. Các khoảng im lặng dài đã được bỏ. Hình được chụp khi khung hình trước camera thay đổi rõ (đổi cảnh trên màn hình, có tay chỉ vào), hoặc khi người dùng bấm chụp.' },
-    { h: 'Gợi ý cho Claude', p: 'Lời được chép tự động trên điện thoại nên có thể sai, nhất là thuật ngữ hậu kỳ tiếng Anh bị chép theo cách đọc tiếng Việt; hãy sửa theo ngữ cảnh hậu kỳ. Bản chép không ghi tên người nói; hãy đoán người nói (khách, đạo diễn, studio) theo nội dung nếu cần. Khi người nói nhắc "chỗ này", "góc này" hay chỉ lên màn hình, xem hình gần mốc giờ đó để biết vùng nào trên khung hình đang được nói tới và mô tả vùng đó khi tóm tắt góp ý.' },
-    { h: 'Thuật ngữ hay gặp', p: SET.gloss }
+    { h: 'Cách đọc', p: 'Lời nói và hình xếp theo giờ của buổi họp gốc. Mỗi dòng là một đoạn nói ngắn (tối đa khoảng 10 giây), mốc giờ là lúc đoạn đó bắt đầu. Các khoảng im lặng đã được bỏ. Hình được chụp khi khung hình trước camera đổi rõ rồi đứng yên (đổi shot trên màn hình, có tay chỉ vào), hoặc khi tên shot ở phần trên màn hình đổi.' },
+    { h: 'Gợi ý cho Claude', p: 'Lời được chép tự động trên điện thoại nên có thể sai, nhất là thuật ngữ VFX tiếng Anh bị chép theo cách đọc tiếng Việt (ví dụ "phem" là frame, "sót" là shot, "sô mô" là slow-mo) và số bị viết thành chữ; hãy sửa theo ngữ cảnh. ' + (unsure ? `Có ${unsure} dòng đánh dấu (?) là đoạn app không chắc: có thể chép sai hoặc là câu bịa khi có tiếng ồn, đừng dựa vào nếu không có ý khác xác nhận. ` : '') + 'Bản chép không ghi người nói; đừng tự gán câu nào là của khách. Khi người nói nhắc "chỗ này", "góc này" hay chỉ lên màn hình, xem hình gần mốc giờ đó để biết shot và vùng nào trên khung hình đang được nói tới.' },
+    { h: 'Thuật ngữ hay gặp (' + SET.glossName + ')', p: glossText() }
   ];
   const bytes = await MTPdf.makePdf(PDFLib, fontkit, await fonts(), { title: 'Gói cuộc họp: ' + s.name, info, sections, items: its }, C.fmtH, n => { $('doneNote').textContent = 'Đang tạo PDF… trang ' + n; });
   $('doneNote').textContent = 'PDF gồm hướng dẫn cho Claude, lời nói dạng chữ và hình xếp theo giờ.';

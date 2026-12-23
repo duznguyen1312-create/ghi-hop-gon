@@ -88,9 +88,16 @@
         </select>
       </label>
       <p class="note">Mô hình chỉ tải một lần rồi lưu trên điện thoại. Âm thanh và hình không gửi đi đâu.</p>
-      <label>Thuật ngữ hay dùng (in vào PDF để Claude sửa lời chép sai)
+      <label>Bộ thuật ngữ (in vào PDF để Claude sửa lời chép sai)
+        <select id="glossSet"></select>
+      </label>
+      <label>Thuật ngữ trong bộ này (cách nhau bằng dấu phẩy)
         <textarea id="gloss" rows="4"></textarea>
       </label>
+      <div class="row">
+        <input id="glossNew" type="text" autocomplete="off" placeholder="Tên bộ mới, VD: DCRS" aria-label="Tên bộ thuật ngữ mới">
+        <button type="button" id="glossSave">Lưu thành bộ mới</button>
+      </div>
       <label>Người tham gia (không bắt buộc)
         <input id="people" type="text" autocomplete="off" placeholder="VD: chị Hy (agency), anh Minh (đạo diễn)">
       </label>
@@ -109,8 +116,8 @@
 </main>
 <script src="vendor/pdf-lib.min.js"></script>
 <script src="vendor/fontkit.umd.min.js"></script>
-<script src="core.js"></script>
-<script src="pdf.js"></script>
-<script src="app.js?v=5"></script>
+<script src="core.js?v=6"></script>
+<script src="pdf.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

@@ -11,8 +11,8 @@
     const B = await doc.embedFont(fonts.bold, { subset: true });
     const PW = 595.28, PH = 841.89, M = 44, W = PW - 2 * M;
     const ink = rgb(0.04, 0.05, 0.05), mute = rgb(0.29, 0.32, 0.35), red = rgb(0.91, 0.15, 0.1);
-    let page, y;
-    const newPage = () => { page = doc.addPage([PW, PH]); y = PH - M; if (onPage) onPage(doc.getPageCount()); };
+    let page, y, row = null;
+    const newPage = () => { page = doc.addPage([PW, PH]); y = PH - M; row = null; if (onPage) onPage(doc.getPageCount()); };
     const wrap = (text, font, size, width) => {
       const out = [];
       for (const para of String(text).replace(/\t/g, ' ').split('\n')) {
@@ -43,12 +43,19 @@
     text('Lời nói và hình theo thời gian', B, 13, ink, 6);
     for (const it of data.items) {
       if (it.jpeg) {
-        const img = await doc.embedJpg(it.jpeg);
-        const sc = Math.min(W / it.w, 300 / it.h), w = it.w * sc, h = it.h * sc;
-        if (y - h - 22 < M) newPage();
-        y -= 14; page.drawText(`Hình ${it.n} · ${fmt(it.t)}`, { x: M, y: y + 3, size: 9.5, font: B, color: mute });
-        y -= h + 4; page.drawImage(img, { x: M, y, width: w, height: h }); y -= 10;
+        // Hình xếp 2 cột cho PDF gọn
+        const img = await doc.embedJpg(it.jpeg), colW = (W - 10) / 2;
+        const sc = Math.min(colW / it.w, 170 / it.h), w = it.w * sc, h = it.h * sc;
+        let x = M, top;
+        if (row && row.n === 1 && h <= row.h + 1) { x = M + colW + 10; top = row.top; row = null; }
+        else {
+          if (y - h - 18 < M) newPage();
+          top = y; row = { n: 1, top, h }; y = top - h - 22;
+        }
+        page.drawText(`Hình ${it.n} · ${fmt(it.t)}`, { x, y: top - 11, size: 9, font: B, color: mute });
+        page.drawImage(img, { x, y: top - 14 - h, width: w, height: h });
       } else {
+        row = null;
         const stamp = '[' + fmt(it.t) + ']';
         const sw = B.widthOfTextAtSize(stamp + ' ', 10.5);
         const lines = wrap(it.text, F, 10.5, W - sw);
