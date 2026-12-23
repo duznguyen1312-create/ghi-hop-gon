@@ -190,6 +190,32 @@ async function decodeFile(file) {
   return { pcm: await decodeBlob(file), meta };
 }
 
+// ---------- Giữ app chạy khi chuyển sang app khác ----------
+// Phát một âm thanh lặp gần như im lặng để Chrome coi trang là đang phát media và không đóng băng nó.
+let KA = null;
+function bg(title) {
+  try { if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'Ghi họp gọn' }); } catch (e) {}
+}
+function keepAlive(on, title) {
+  try {
+    if (on) {
+      if (!KA) {
+        const n = 16000 * 10, pcm = new Int16Array(n);
+        for (let i = 0; i < n; i++) pcm[i] = (Math.random() * 5 | 0) - 2;
+        KA = new Audio(URL.createObjectURL(new Blob([C.wavBytes(pcm, 16000)], { type: 'audio/wav' })));
+        KA.loop = true;
+      }
+      const p = KA.play(); if (p && p.catch) p.catch(() => {});
+      bg(title || 'Đang xử lý cuộc họp');
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    } else if (KA) {
+      KA.pause();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none';
+    }
+  } catch (e) {}
+}
+const waitVisible = () => new Promise(r => { if (!document.hidden) return r(); const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } }; document.addEventListener('visibilitychange', f); });
+
 // ---------- Lấy hình từ video có sẵn ----------
 function videoEl(file) {
   return new Promise((res, rej) => {
@@ -208,6 +234,10 @@ async function framesFromVideo(file, sid, segs, dur) {
   mk(); while (c.length > 3000) { iv *= 1.5; mk(); }
   let n = 0;
   for (let k = 0; k < c.length; k++) {
+    if (document.hidden) {
+      status('Bước lấy hình cần app trên màn hình. Mở lại app để làm tiếp; sau bước này bạn chuyển app thoải mái.');
+      bg('Mở lại app để lấy hình'); await waitVisible(); bg('Đang lấy hình');
+    }
     await seek(v, c[k]);
     if (cmp.changed(v, c[k], false)) { await put('frames', { sid, t: c[k], blob: await cmp.grab(v) }); n++; }
     prog(0.3 + 0.2 * (k + 1) / c.length); status('Đang chụp hình… ' + C.fmt(c[k]) + ' / ' + C.fmt(dur) + ' · ' + n + ' hình');
@@ -218,7 +248,7 @@ async function framesFromVideo(file, sid, segs, dur) {
 // ---------- Quy trình xử lý ----------
 let CUR = null; // { sess, pcm, db, segs }
 async function processLive(sid) {
-  CUR = null; show('vWork'); $('workTitle').textContent = 'Đang xử lý cuộc họp'; $('workBtns').hidden = true; prog(0.02);
+  CUR = null; keepAlive(true); show('vWork'); $('workTitle').textContent = 'Đang xử lý cuộc họp'; $('workBtns').hidden = true; prog(0.02);
   try {
     status('Đang ghép âm thanh…');
     const s = await getSess(sid);
@@ -231,7 +261,7 @@ async function processLive(sid) {
 }
 $('fileIn').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
-  CUR = null;
+  CUR = null; keepAlive(true, 'Đang đọc video');
   show('vWork'); $('workTitle').textContent = 'Đang xử lý ' + file.name; $('workBtns').hidden = true; prog(0.02);
   try {
     const sid = Date.now();
@@ -251,8 +281,11 @@ async function analyze(s, pcm, videoFile) {
   CUR = { sess: s, pcm, db };
   await transcribe();
 }
+let failedHidden = false;
 function fail(e) {
   status((e && e.message) || 'Có lỗi khi xử lý.', true);
+  keepAlive(false); bg('Có lỗi, mở app để xem');
+  failedHidden = document.hidden && !!CUR;
   try { wakeT && wakeT.release(); } catch (x) {} wakeT = null;
   $('workBtns').hidden = !CUR; $('btnRetry').textContent = 'Chép lời tiếp';
 }
@@ -264,7 +297,7 @@ const setNoGpu = () => { try { localStorage.setItem('ghihop.nogpu', '1'); } catc
 function resetWorker() { try { W && W.terminate(); } catch (e) {} W = null; loadedKey = ''; curDevice = ''; }
 function worker() {
   if (!W) {
-    W = new Worker('asr-worker.js?v=3', { type: 'module' });
+    W = new Worker('asr-worker.js?v=4', { type: 'module' });
     W.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { files[m.file] = m; if (loadWait && loadWait.onProg) { let l = 0, t = 0; for (const f of Object.values(files)) { l += f.loaded || 0; t += f.total || 0; } loadWait.onProg(l, t); } }
@@ -300,8 +333,13 @@ function loadModel(onProg) {
   return new Promise((res, rej) => sendLoad({ res, rej, onProg, key: SET.model }));
 }
 function runAsr(f32) {
-  const id = ++runId;
-  return new Promise((res, rej) => { runWait.set(id, { res, rej }); worker().postMessage({ type: 'run', id, audio: f32 }, [f32.buffer]); });
+  const id = ++runId, gpu = curDevice === 'webgpu';
+  return new Promise((res, rej) => {
+    runWait.set(id, { res, rej });
+    worker().postMessage({ type: 'run', id, audio: f32 }, [f32.buffer]);
+    // GPU có thể bị treo khi app chạy nền: quá 3 phút cho một đoạn thì coi như lỗi để chuyển sang CPU
+    if (gpu) setTimeout(() => { const w = runWait.get(id); if (w) { runWait.delete(id); w.rej(Object.assign(new Error('GPU không phản hồi'), { gpu: true })); } }, 180000);
+  });
 }
 // Bỏ các cụm lặp lại liên tục (lỗi hay gặp của Whisper)
 const clean = t => String(t || '').replace(/\s+/g, ' ').replace(/((?:\S+\s+){0,5}?\S+)(?:[\s,.]+\1){2,}/gi, '$1').trim();
@@ -311,6 +349,7 @@ async function transcribe() {
   const s = CUR.sess;
   show('vWork'); $('workBtns').hidden = true;
   try { wakeT = await navigator.wakeLock.request('screen'); } catch (e) {}
+  keepAlive(true, 'Đang chép lời');
   try {
     const chunks = C.planChunks(s.segs, CUR.db, 25);
     if (!chunks.length) throw new Error('Không nghe thấy tiếng nói nào. Thử tăng độ nhạy trong Cài đặt.');
@@ -322,7 +361,8 @@ async function transcribe() {
       const done = i - first, per = done ? (performance.now() - t0) / done : 0;
       const left = per ? Math.ceil(per * (chunks.length - i) / 60000) : 0;
       prog(0.5 + 0.5 * i / chunks.length);
-      status(`Đang chép lời ${i + 1}/${chunks.length}` + (left ? ` · còn khoảng ${left} phút` : '') + '. Giữ app mở và màn hình sáng.');
+      status(`Đang chép lời ${i + 1}/${chunks.length}` + (left ? ` · còn khoảng ${left} phút` : '') + '. Bạn có thể chuyển sang app khác, app vẫn chạy tiếp.');
+      bg(`Đang chép lời ${i + 1}/${chunks.length}` + (left ? ` · còn khoảng ${left} phút` : ''));
       const pcm = C.chunkPcm(CUR.pcm, RATE, chunks[i]), f32 = new Float32Array(pcm.length);
       for (let k = 0; k < pcm.length; k++) f32[k] = pcm[k] / 32768;
       let raw;
@@ -337,11 +377,14 @@ async function transcribe() {
     }
     s.status = 'done'; s.next = 0; s.model = MODELS[SET.model].name; await put('sess', s);
     prog(1);
+    keepAlive(false); bg('Xong. Mở app để tải PDF');
     await openDone(s);
   } catch (e) { fail(e); }
   try { wakeT && wakeT.release(); } catch (e) {} wakeT = null;
 }
-$('btnRetry').onclick = () => { if (CUR) transcribe(); };
+$('btnRetry').onclick = () => { if (CUR) { failedHidden = false; transcribe(); } };
+// Nếu lỗi xảy ra lúc app chạy nền, tự chép lời tiếp khi bạn mở lại app
+document.addEventListener('visibilitychange', () => { if (!document.hidden && failedHidden && CUR && !$('vWork').hidden) { failedHidden = false; transcribe(); } });
 
 // ---------- Kết quả ----------
 let OUT = null;
