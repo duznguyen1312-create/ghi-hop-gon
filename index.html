@@ -70,6 +70,7 @@
         <button id="btnShare" class="main" type="button">Gửi sang Claude</button>
         <button id="btnPdf" type="button">Tải PDF</button>
         <button id="btnCopy" type="button">Sao chép lời</button>
+        <button id="btnAudio" type="button" hidden>Tải âm thanh</button>
       </div>
       <p class="note" id="doneNote">PDF gồm hướng dẫn cho Claude, lời nói dạng chữ và hình xếp theo giờ. Gửi file này cho Claude hoặc chép vào thư mục dự án cho Claude Code.</p>
       <div class="row"><button id="btnNew" class="ghost" type="button">Cuộc họp mới</button></div>
@@ -110,14 +111,18 @@
       <label>Độ nhạy chụp hình
         <select id="fsens"><option value="0.08">Thấp (ít hình)</option><option value="0.04">Vừa</option><option value="0.02">Cao (nhiều hình)</option></select>
       </label>
+      <label>Xuất kèm âm thanh đã cắt (M4A) cho Claude Code
+        <select id="m4a"><option value="0">Không</option><option value="1">Có</option></select>
+      </label>
+      <p class="note">Bật khi cần Claude Code chép lại bằng Whisper trên máy tính cho chính xác hơn. File âm thanh chỉ được tạo khi bạn bấm Tải âm thanh hoặc Gửi sang Claude.</p>
       <div class="row"><button class="main" value="ok">Lưu</button></div>
     </form>
   </dialog>
 </main>
 <script src="vendor/pdf-lib.min.js"></script>
 <script src="vendor/fontkit.umd.min.js"></script>
-<script src="core.js?v=6"></script>
-<script src="pdf.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="core.js?v=7"></script>
+<script src="pdf.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

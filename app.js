@@ -3,7 +3,7 @@
 'use strict';
 const C = window.MTCore, $ = id => document.getElementById(id), RATE = 16000;
 const DEF = {
-  model: 'pho-small', gap: '2', sens: '14', fsens: '0.04', people: '',
+  model: 'pho-small', gap: '2', sens: '14', fsens: '0.04', people: '', m4a: '0',
   glossName: 'Phim VFX', glossSets: { 'Phim VFX': 'shot, frame, cut, plate, roto, comp, compositing, cleanup, paint out, wire removal, key, keying, green screen, matte, track, tracking, matchmove, relight, halo, edge, grain, noise, blur, defocus, motion blur, muzzle flash, spark, smoke, fire, explosion, blood, debris, CG, 3D, VFX, FX, sim, render, BG, background, FG, foreground, sky replacement, set extension, retime, slow-mo, speed ramp, freeze frame, color, grade, LUT, contrast, saturation, highlight, shadow, skin tone, look, reference, version, feedback, timeline, export, master, M16, AK', 'Quảng cáo': 'color, grade, color grading, retouch, cleanup, beauty, comp, compositing, roto, track, key, keying, matte, mask, render, frame, shot, cut, edit, offline, online, transition, motion, motion graphic, CG, 3D, VFX, packshot, super, logo, font, typo, layout, timeline, version, feedback, sound, mix, SFX, voice over, VO, music, export, master, deliverable, aspect ratio, safe area, skin tone, contrast, saturation, highlight, shadow, blur, sharpen, speed ramp, slow motion, freeze frame, fade, dissolve, reference, mood, look' }
 };
 const MODELS = {
@@ -68,14 +68,14 @@ const dateStr = ms => new Date(ms).toLocaleString('vi-VN', { hour: '2-digit', mi
 
 // Cài đặt
 function fillGlossSel() { const sel = $('glossSet'); sel.innerHTML = ''; for (const n of Object.keys(SET.glossSets)) { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.append(o); } sel.value = SET.glossName; $('gloss').value = glossText(); }
-function fillSet() { for (const k of ['model', 'people', 'gap', 'sens', 'fsens']) $(k).value = SET[k]; fillGlossSel(); }
+function fillSet() { for (const k of ['model', 'people', 'gap', 'sens', 'fsens', 'm4a']) $(k).value = SET[k]; fillGlossSel(); }
 $('glossSet').onchange = () => { SET.glossSets[SET.glossName] = $('gloss').value; SET.glossName = $('glossSet').value; $('gloss').value = glossText(); };
 $('glossSave').onclick = () => { const n = $('glossNew').value.trim(); if (!n) { $('glossNew').focus(); return; } SET.glossSets[n] = $('gloss').value; SET.glossName = n; $('glossNew').value = ''; fillGlossSel(); };
 $('openSet').onclick = () => { fillSet(); $('dlgSet').showModal(); };
 $('dlgSet').addEventListener('close', () => {
   SET.model = MODELS[$('model').value] ? $('model').value : DEF.model; SET.glossSets[SET.glossName] = $('gloss').value;
-  SET.people = $('people').value; SET.gap = $('gap').value; SET.sens = $('sens').value; SET.fsens = $('fsens').value;
-  saveSet(); keyNote();
+  SET.people = $('people').value; SET.gap = $('gap').value; SET.sens = $('sens').value; SET.fsens = $('fsens').value; SET.m4a = $('m4a').value === '1' ? '1' : '0';
+  saveSet(); keyNote(); audioBtn();
 });
 
 // ---------- So sánh khung hình ----------
@@ -294,7 +294,7 @@ $('fileIn').onchange = async e => {
 };
 function sileroVad(pcm) {
   return new Promise((res, rej) => {
-    const w = new Worker('vad-worker.js?v=6', { type: 'module' });
+    const w = new Worker('vad-worker.js?v=7', { type: 'module' });
     w.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { status(`Đang tìm chỗ có người nói… ${Math.round(100 * m.done / m.total)}%`); prog(0.05 + 0.2 * m.done / m.total); }
@@ -349,7 +349,7 @@ const setNoGpu = () => { try { localStorage.setItem('ghihop.nogpu', '1'); } catc
 function resetWorker() { try { W && W.terminate(); } catch (e) {} W = null; loadedKey = ''; curDevice = ''; }
 function worker() {
   if (!W) {
-    W = new Worker('asr-worker.js?v=6', { type: 'module' });
+    W = new Worker('asr-worker.js?v=7', { type: 'module' });
     W.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { files[m.file] = m; if (loadWait && loadWait.onProg) { let l = 0, t = 0; for (const f of Object.values(files)) { l += f.loaded || 0; t += f.total || 0; } loadWait.onProg(l, t); } }
@@ -452,7 +452,8 @@ async function openDone(s) {
   if (pick.length > MAXF) { const keep = new Set(pick.slice().sort((x, y) => (y.score || 0) - (x.score || 0)).slice(0, MAXF)); pick = pick.filter(f => keep.has(f)); }
   const frames = pick.map((f, i) => ({ t: f.t, blob: f.blob, n: i + 1, url: URL.createObjectURL(f.blob) }));
   if (OUT) for (const f of OUT.frames) URL.revokeObjectURL(f.url);
-  OUT = { s, frames };
+  OUT = { s, frames, audio: null };
+  audioBtn();
   const speech = s.segs.reduce((t, [a, b]) => t + b - a, 0);
   $('roMain').textContent = C.fmt(speech) + ' '; const sm = document.createElement('small'); sm.textContent = '/ ' + C.fmt(s.dur); $('roMain').append(sm);
   $('roCut').textContent = C.fmt(s.dur - speech); $('roFrames').textContent = String(frames.length);
@@ -476,6 +477,74 @@ function txtOut() {
 }
 let fontsP = null;
 const fonts = () => fontsP || (fontsP = Promise.all(['vendor/BeVietnamPro_400Regular.ttf', 'vendor/BeVietnamPro_700Bold.ttf'].map(u => fetch(u).then(r => { if (!r.ok) throw new Error('Không tải được phông chữ.'); return r.arrayBuffer(); }))).then(([regular, bold]) => ({ regular, bold })).catch(e => { fontsP = null; throw e; }));
+// ---------- Âm thanh đã cắt (M4A) cho Claude Code ----------
+const audioOn = () => SET.m4a === '1';
+function audioBtn() { const b = $('btnAudio'); if (b) b.hidden = !audioOn(); }
+async function sessPcm(s) {
+  if (CUR && CUR.sess && CUR.sess.id === s.id && CUR.pcm) return CUR.pcm;
+  const ch = (await bySid('chunks', s.id)).sort((a, b) => a.i - b.i);
+  const rec = ch.find(c => c.kind === 'pcm');
+  if (rec) return new Int16Array(await new Response(rec.blob).arrayBuffer());
+  const live = ch.filter(c => c.kind !== 'pcm');
+  if (!live.length) throw new Error('Không còn âm thanh của buổi này trên máy.');
+  return decodeBlob(new Blob(live.map(c => c.blob), { type: s.mime || 'audio/webm' }));
+}
+// Nén AAC bằng bộ mã hoá có sẵn của trình duyệt (WebCodecs); máy không hỗ trợ thì trả về null
+async function aacEncode(pcm, onProg) {
+  if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
+  let cfg = null;
+  for (const r of [16000, 48000, 44100]) {
+    const c = { codec: 'mp4a.40.2', sampleRate: r, numberOfChannels: 1, bitrate: r === 16000 ? 32000 : 48000, aac: { format: 'aac' } };
+    try { const q = await AudioEncoder.isConfigSupported(c); if (q && q.supported) { cfg = c; break; } } catch (e) {}
+  }
+  if (!cfg) return null;
+  const rate = cfg.sampleRate, ratio = rate / RATE, frames = []; let asc = null, err = null;
+  const enc = new AudioEncoder({
+    output: (chunk, md) => {
+      const d = md && md.decoderConfig && md.decoderConfig.description;
+      if (d && !asc) asc = new Uint8Array(ArrayBuffer.isView(d) ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d.slice(0));
+      let b = new Uint8Array(chunk.byteLength); chunk.copyTo(b);
+      if (b.length > 7 && b[0] === 0xff && (b[1] & 0xf0) === 0xf0) b = b.subarray(b[1] & 1 ? 7 : 9); // bỏ phần đầu ADTS nếu có
+      frames.push(b);
+    },
+    error: e => { err = e; }
+  });
+  enc.configure(cfg);
+  const block = RATE; let out = 0;
+  for (let i = 0; i < pcm.length && !err; i += block) {
+    const len = Math.min(block, pcm.length - i), n = Math.max(1, Math.round(len * ratio)), f = new Float32Array(n);
+    for (let j = 0; j < n; j++) { const x = i + j / ratio, a = Math.floor(x), t = x - a, v0 = pcm[a] || 0, v1 = a + 1 < pcm.length ? pcm[a + 1] : v0; f[j] = (v0 + (v1 - v0) * t) / 32768; }
+    enc.encode(new AudioData({ format: 'f32', sampleRate: rate, numberOfFrames: n, numberOfChannels: 1, timestamp: Math.round(out * 1e6 / rate), data: f }));
+    out += n;
+    while (enc.encodeQueueSize > 6 && !err) await sleep(5);
+    if (onProg && (i / block) % 30 === 0) { onProg(i / pcm.length); await sleep(0); }
+  }
+  if (!err) await enc.flush();
+  try { enc.close(); } catch (e) {}
+  if (err) throw err;
+  if (!frames.length) return null;
+  if (!asc) { const fi = { 16000: 8, 44100: 4, 48000: 3 }[rate]; asc = new Uint8Array([(2 << 3) | (fi >> 1), ((fi & 1) << 7) | (1 << 3)]); }
+  return { frames, rate, asc };
+}
+async function audioFile() {
+  if (OUT.audio) return OUT.audio;
+  const s = OUT.s, note = $('doneNote');
+  note.textContent = 'Đang lấy âm thanh…';
+  const cut = C.trimPcm(await sessPcm(s), s.segs, RATE);
+  let r = null;
+  try { r = await aacEncode(cut, p => { note.textContent = 'Đang nén âm thanh… ' + Math.round(100 * p) + '%'; }); } catch (e) { r = null; }
+  let f;
+  if (r) {
+    const parts = C.buildM4a({ timescale: r.rate, stsdBytes: C.mp4aStsd(r.asc, r.rate, 1) }, r.frames, r.frames.map(() => 1024));
+    f = new File(parts, baseName() + '_am-thanh.m4a', { type: 'audio/mp4' });
+    note.textContent = 'File âm thanh chỉ gồm phần có tiếng nói. Bảng đổi giờ nằm trong PDF.';
+  } else {
+    f = new File([C.wavBytes(cut, RATE)], baseName() + '_am-thanh.wav', { type: 'audio/wav' });
+    note.textContent = 'Máy này không nén được M4A nên app xuất file WAV (nặng hơn). Bảng đổi giờ nằm trong PDF.';
+  }
+  OUT.audio = f;
+  return f;
+}
 async function pdfFile() {
   const s = OUT.s, speech = s.segs.reduce((t, [a, b]) => t + b - a, 0);
   const its = [];
@@ -492,6 +561,9 @@ async function pdfFile() {
     { h: 'Gợi ý cho Claude', p: 'Lời được chép tự động trên điện thoại nên có thể sai, nhất là thuật ngữ VFX tiếng Anh bị chép theo cách đọc tiếng Việt (ví dụ "phem" là frame, "sót" là shot, "sô mô" là slow-mo) và số bị viết thành chữ; hãy sửa theo ngữ cảnh. ' + (unsure ? `Có ${unsure} dòng đánh dấu (?) là đoạn app không chắc: có thể chép sai hoặc là câu bịa khi có tiếng ồn, đừng dựa vào nếu không có ý khác xác nhận. ` : '') + 'Bản chép không ghi người nói; đừng tự gán câu nào là của khách. Khi người nói nhắc "chỗ này", "góc này" hay chỉ lên màn hình, xem hình gần mốc giờ đó để biết shot và vùng nào trên khung hình đang được nói tới.' },
     { h: 'Thuật ngữ hay gặp (' + SET.glossName + ')', p: glossText() }
   ];
+  if (audioOn()) sections.push(
+    { h: 'File âm thanh kèm theo', p: 'Đi kèm PDF này có file âm thanh ' + baseName() + '_am-thanh (M4A, hoặc WAV nếu máy không nén được). File chỉ gồm các phần có tiếng nói, nối liền nhau, khoảng lặng đã bỏ. Khi cần chính xác hơn, Claude Code có thể chép lại file này bằng Whisper trên máy (ví dụ mlx-whisper large-v3-turbo, tiếng Việt), đổi giờ trong file âm thanh sang giờ họp gốc theo bảng dưới, rồi dùng lời mới để sửa các dòng ở trên. Giữ giờ họp gốc để khớp với hình.' },
+    { h: 'Bảng đổi giờ (mỗi mục: giờ trong file âm thanh=giờ họp gốc, tại chỗ bắt đầu một đoạn nói)', p: C.timeMapText(s.segs, C.fmtH, C.fmtH) });
   const bytes = await MTPdf.makePdf(PDFLib, fontkit, await fonts(), { title: 'Gói cuộc họp: ' + s.name, info, sections, items: its }, C.fmtH, n => { $('doneNote').textContent = 'Đang tạo PDF… trang ' + n; });
   $('doneNote').textContent = 'PDF gồm hướng dẫn cho Claude, lời nói dạng chữ và hình xếp theo giờ.';
   return new File([bytes], baseName() + '_goi-hop.pdf', { type: 'application/pdf' });
@@ -500,11 +572,13 @@ function download(file) { const a = document.createElement('a'); a.href = URL.cr
 async function withBusy(btn, label, fn) { const old = btn.textContent; btn.disabled = true; btn.textContent = label; try { await fn(); } catch (e) { $('doneNote').textContent = 'Chưa làm được: ' + (e.message || e); } btn.disabled = false; btn.textContent = old; }
 $('btnPdf').onclick = () => withBusy($('btnPdf'), 'Đang tạo PDF…', async () => download(await pdfFile()));
 $('btnCopy').onclick = async () => { try { await navigator.clipboard.writeText(txtOut()); $('btnCopy').textContent = 'Đã sao chép'; setTimeout(() => $('btnCopy').textContent = 'Sao chép lời', 2000); } catch (e) { $('doneNote').textContent = 'Không sao chép được, hãy dùng Tải PDF.'; } };
+$('btnAudio').onclick = () => withBusy($('btnAudio'), 'Đang tạo âm thanh…', async () => download(await audioFile()));
 $('btnShare').onclick = () => withBusy($('btnShare'), 'Đang chuẩn bị…', async () => {
-  const f = await pdfFile();
-  if (navigator.canShare && navigator.canShare({ files: [f] })) {
-    try { await navigator.share({ files: [f], title: 'Gói cuộc họp ' + OUT.s.name }); } catch (e) { if (e.name !== 'AbortError') throw e; }
-  } else { download(f); $('doneNote').textContent = 'Máy không mở được bảng chia sẻ, nên app đã tải file PDF về. Gửi file đó cho Claude.'; }
+  const files = [await pdfFile()];
+  if (audioOn()) files.push(await audioFile());
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files, title: 'Gói cuộc họp ' + OUT.s.name }); } catch (e) { if (e.name !== 'AbortError') throw e; }
+  } else { for (const f of files) download(f); $('doneNote').textContent = 'Máy không mở được bảng chia sẻ, nên app đã tải ' + (files.length > 1 ? 'file PDF và file âm thanh' : 'file PDF') + ' về. Gửi cho Claude.'; }
 });
 $('btnNew').onclick = () => { show('vStart'); renderSaved(); };
 

@@ -236,6 +236,29 @@
     return [ftyp, mdatHead, ...frames, moov];
   }
 
+  // ---- Hộp mô tả AAC (stsd > mp4a > esds) để ghi M4A từ AAC do trình duyệt mã hoá ----
+  function mp4aStsd(asc, rate, ch) {
+    const desc = (tag, body) => { const o = new Uint8Array(2 + body.length); o[0] = tag; o[1] = body.length; o.set(body, 2); return o; };
+    const cat = (...a) => { let n = 0; for (const x of a) n += x.length; const o = new Uint8Array(n); let k = 0; for (const x of a) { o.set(x, k); k += x.length; } return o; };
+    const dsi = desc(0x05, asc);
+    const dcd = desc(0x04, cat(be([1, 1, 1, 2, 4, 4], 0x40, 0x15, 0, 0, 0, 0), dsi));
+    const esd = desc(0x03, cat(be([2, 1], 0, 0), dcd, desc(0x06, new Uint8Array([2]))));
+    const esds = box('esds', be([4], 0), esd);
+    const mp4a = box('mp4a', new Uint8Array(6), be([2], 1), new Uint8Array(8), be([2, 2, 2, 2, 4], ch, 16, 0, 0, (rate << 16) >>> 0), esds);
+    return box('stsd', be([4, 4], 0, 1), mp4a);
+  }
+  // Ghép các đoạn có tiếng nói thành một đoạn âm thanh liền
+  function trimPcm(pcm, segs, rate) {
+    let n = 0; const r = segs.map(([a, b]) => { const i = Math.max(0, Math.round(a * rate)), j = Math.min(pcm.length, Math.round(b * rate)); n += Math.max(0, j - i); return [i, j]; });
+    const o = new Int16Array(n); let k = 0;
+    for (const [i, j] of r) if (j > i) { o.set(pcm.subarray(i, j), k); k += j - i; }
+    return o;
+  }
+  // Bảng đổi giờ: giờ trong file âm thanh đã cắt -> giờ họp gốc
+  function timeMapText(segs, fmtA, fmtB) {
+    return trimMap(segs).map(m => fmtA(m.ta) + '=' + fmtB(m.a)).join(' · ');
+  }
+
   // ---- Ghi PDF từ các trang JPEG ----
   function buildPdf(pages, wPt = 595.28, hPt = 841.89) {
     const enc = new TextEncoder(), parts = [], offs = [];
@@ -386,5 +409,5 @@
 
   const fmt = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 
-  G.MTCore = { parseMp4, readSamples, toAdts, adtsHeader, ascInfo, frameDb, findSpeech, trimMap, toTrim, pickSamples, buildM4a, buildPdf, fmt, FR, wavBytes, planChunks, chunkPcm, chunkToOrig, parseLines, fmtH, speechFromProbs, mergeSegs, planPieces, judge, VF };
+  G.MTCore = { parseMp4, readSamples, toAdts, adtsHeader, ascInfo, frameDb, findSpeech, trimMap, toTrim, pickSamples, buildM4a, buildPdf, fmt, FR, wavBytes, planChunks, chunkPcm, chunkToOrig, parseLines, fmtH, speechFromProbs, mergeSegs, planPieces, judge, VF, mp4aStsd, trimPcm, timeMapText };
 })(typeof window !== 'undefined' ? window : globalThis);
