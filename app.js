@@ -11,7 +11,7 @@ const MODELS = {
     gpuDevice: { encoder_model: 'webgpu', decoder_model_merged: 'wasm' }, gpuDtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' }, cpuDtype: 'q8' },
   'pho-base': { name: 'PhoWhisper base', size: 'khoảng 200 MB', model: 'huuquyet/PhoWhisper-base',
     gpuDevice: { encoder_model: 'webgpu', decoder_model_merged: 'wasm' }, gpuDtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' }, cpuDtype: 'q8' },
-  'turbo': { name: 'Whisper large v3 turbo', size: 'khoảng 570 MB', model: 'onnx-community/whisper-large-v3-turbo',
+  'turbo': { name: 'Whisper large v3 turbo', size: 'khoảng 570 MB, nặng, có thể làm trình duyệt tự tải lại', model: 'onnx-community/whisper-large-v3-turbo',
     gpuDevice: 'webgpu', gpuDtype: { encoder_model: 'fp16', decoder_model_merged: 'q4' }, cpuDtype: 'q8' }
 };
 let SET = Object.assign({}, DEF);
@@ -277,7 +277,11 @@ async function analyze(s, pcm, videoFile) {
   if (!(s.next && s.segs)) s.segs = C.findSpeech(db, vadOpts()).segs;
   await put('sess', s);
   const r = { segs: s.segs };
-  if (videoFile) await framesFromVideo(videoFile, s.id, r.segs, s.dur);
+  if (s.src === 'file' && !s.pcmSaved) {
+    // Lưu âm thanh đã giải mã trên máy, để nếu trình duyệt tải lại trang thì Xử lý tiếp không cần chọn lại video
+    try { await put('chunks', { sid: s.id, i: 0, kind: 'pcm', blob: new Blob([pcm]) }); s.pcmSaved = true; await put('sess', s); } catch (e) {}
+  }
+  if (videoFile && !s.framesDone) { await framesFromVideo(videoFile, s.id, r.segs, s.dur); s.framesDone = true; await put('sess', s); }
   CUR = { sess: s, pcm, db };
   await transcribe();
 }
@@ -297,7 +301,7 @@ const setNoGpu = () => { try { localStorage.setItem('ghihop.nogpu', '1'); } catc
 function resetWorker() { try { W && W.terminate(); } catch (e) {} W = null; loadedKey = ''; curDevice = ''; }
 function worker() {
   if (!W) {
-    W = new Worker('asr-worker.js?v=4', { type: 'module' });
+    W = new Worker('asr-worker.js?v=5', { type: 'module' });
     W.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { files[m.file] = m; if (loadWait && loadWait.onProg) { let l = 0, t = 0; for (const f of Object.values(files)) { l += f.loaded || 0; t += f.total || 0; } loadWait.onProg(l, t); } }
@@ -364,7 +368,10 @@ async function transcribe() {
       status(`Đang chép lời ${i + 1}/${chunks.length}` + (left ? ` · còn khoảng ${left} phút` : '') + '. Bạn có thể chuyển sang app khác, app vẫn chạy tiếp.');
       bg(`Đang chép lời ${i + 1}/${chunks.length}` + (left ? ` · còn khoảng ${left} phút` : ''));
       const pcm = C.chunkPcm(CUR.pcm, RATE, chunks[i]), f32 = new Float32Array(pcm.length);
-      for (let k = 0; k < pcm.length; k++) f32[k] = pcm[k] / 32768;
+      // Tăng âm lượng đoạn nói nhỏ (người ngồi xa máy) để mô hình nghe rõ hơn
+      let pk = 1; for (let k = 0; k < pcm.length; k++) { const a = Math.abs(pcm[k]); if (a > pk) pk = a; }
+      const gain = Math.min(8, 29000 / pk);
+      for (let k = 0; k < pcm.length; k++) f32[k] = pcm[k] * gain / 32768;
       let raw;
       try { raw = await runAsr(f32.slice()); }
       catch (err) {
@@ -469,6 +476,15 @@ async function renderSaved() {
   }
 }
 async function resume(s) {
+  if (s.src === 'file' && s.pcmSaved) {
+    CUR = null; keepAlive(true, 'Đang chép lời'); show('vWork'); $('workTitle').textContent = 'Đang xử lý ' + s.name; $('workBtns').hidden = true; prog(0.5);
+    try {
+      const rec = (await bySid('chunks', s.id)).find(c => c.kind === 'pcm');
+      if (!rec) throw new Error('Không còn âm thanh đã lưu. Hãy chọn lại video.');
+      const pcm = new Int16Array(await new Response(rec.blob).arrayBuffer());
+      return await analyze(s, pcm, null);
+    } catch (e) { return fail(e); }
+  }
   if (s.src === 'live' || (await bySid('chunks', s.id)).length) { if (s.status === 'rec') { s.status = 'recorded'; await put('sess', s); } return processLive(s.id); }
   show('vWork'); status('Buổi này làm từ video có sẵn. Hãy chọn lại video đó để xử lý.', true); $('workBtns').hidden = true;
   setTimeout(() => show('vStart'), 4000);
